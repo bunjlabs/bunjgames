@@ -401,3 +401,99 @@ func TestAuctionAndBagcat(test *testing.T) {
 	assert.Nil(test, err)
 	assert.Equal(test, -300, game.Players[1].Balance)
 }
+
+func TestParseSIQv5(test *testing.T) {
+	test.Parallel()
+
+	xml := `<package xmlns="https://github.com/VladimirKhil/SI/blob/master/assets/siq_5.xsd"><rounds><round><themes>
+		<theme name="T1"><questions>
+			<question price="100">
+				<params>
+					<param name="question" type="content"><item>Q text</item><item type="image" isRef="True">q.jpg</item></param>
+					<param name="answer" type="content"><item type="image" isRef="True">a.jpg</item><item type="audio" isRef="True">a.mp3</item></param>
+				</params>
+				<right><answer>A1</answer><answer>A2</answer></right>
+			</question>
+			<question price="200" type="secretPublicPrice">
+				<params>
+					<param name="theme">Hidden theme</param>
+					<param name="price" type="numberSet"><numberSet minimum="0" maximum="0" step="0" /></param>
+					<param name="selectionMode">exceptCurrent</param>
+					<param name="question" type="content"><item>Theme-first Q</item></param>
+					<param name="answerType">select</param>
+					<param name="answerOptions" type="group">
+						<param name="A" type="content"><item>Opt A</item></param>
+						<param name="B" type="content"><item type="image" isRef="True">b.jpg</item></param>
+					</param>
+				</params>
+				<right><answer>B</answer></right>
+			</question>
+			<question price="300" type="stake">
+				<params><param name="question" type="content"><item>Stake Q</item></param></params>
+				<right><answer>S</answer></right>
+			</question>
+			<question price="400" type="secret">
+				<params>
+					<param name="question" type="content"><item>Secret Q</item></param>
+					<param name="theme" />
+				</params>
+				<right><answer>X</answer></right>
+			</question>
+			<question price="500">
+				<params>
+					<param name="question" type="content"><item>Point Q</item></param>
+					<param name="answerType">point</param>
+					<param name="answerDeviation">0.17</param>
+				</params>
+				<right><answer>0.54,0.18</answer></right>
+			</question>
+		</questions></theme>
+	</themes></round></rounds></package>`
+
+	game := NewGame()
+	err := game.Parse(strings.NewReader(xml))
+	assert.Nil(test, err)
+
+	questions := game.Rounds[0].Themes[0].Questions
+
+	answerMedia := questions[0]
+	assert.Equal(test, "Q text", *answerMedia.Text)
+	assert.Equal(test, "Images/q.jpg", *answerMedia.Image)
+	assert.Equal(test, "Images/a.jpg", *answerMedia.AnswerImage)
+	assert.Equal(test, "Audio/a.mp3", *answerMedia.AnswerAudio)
+	assert.Equal(test, "A1   A2", answerMedia.Answer)
+	assert.Equal(test, "standard", answerMedia.Type)
+	assert.Nil(test, answerMedia.AnswerOptions)
+	assert.True(test, answerMedia.HasAnswerContent())
+
+	themeFirst := questions[1]
+	assert.Equal(test, "Theme-first Q", *themeFirst.Text)
+	assert.Equal(test, "Hidden theme", *themeFirst.CustomTheme)
+	assert.Equal(test, "bagcat", themeFirst.Type)
+	assert.Equal(test, 2, len(themeFirst.AnswerOptions))
+	assert.Equal(test, "A", themeFirst.AnswerOptions[0].Label)
+	assert.Equal(test, "Opt A", *themeFirst.AnswerOptions[0].Text)
+	assert.False(test, themeFirst.AnswerOptions[0].IsCorrect)
+	assert.Equal(test, "Images/b.jpg", *themeFirst.AnswerOptions[1].Image)
+	assert.True(test, themeFirst.AnswerOptions[1].IsCorrect)
+	assert.True(test, themeFirst.HasAnswerContent())
+
+	stake := questions[2]
+	assert.Equal(test, "auction", stake.Type)
+	assert.False(test, stake.HasAnswerContent())
+
+	secret := questions[3]
+	assert.Equal(test, "bagcat", secret.Type)
+	assert.Equal(test, "T1", *secret.CustomTheme)
+
+	point := questions[4]
+	assert.Equal(test, "0.54,0.18 (±0.17)", point.Answer)
+}
+
+func TestParseEmptyRounds(test *testing.T) {
+	test.Parallel()
+
+	game := NewGame()
+	err := game.Parse(strings.NewReader(`<package><rounds></rounds></package>`))
+	assert.NotNil(test, err)
+}

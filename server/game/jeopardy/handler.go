@@ -44,30 +44,6 @@ func (game *Game) Parse(fileStream io.Reader) error {
 		return abstract.InvalidInputs
 	}
 
-	formatImageURL := func(url string) *string {
-		if url == "" {
-			return nil
-		}
-		url = strings.TrimPrefix(url, "@")
-		return strPtr("Images/" + url)
-	}
-
-	formatAudioURL := func(url string) *string {
-		if url == "" {
-			return nil
-		}
-		url = strings.TrimPrefix(url, "@")
-		return strPtr("Audio/" + url)
-	}
-
-	formatVideoURL := func(url string) *string {
-		if url == "" {
-			return nil
-		}
-		url = strings.TrimPrefix(url, "@")
-		return strPtr("Video/" + url)
-	}
-
 	for i, roundXML := range roundsXML.FindAll("round") {
 		round := &Round{
 			Number: i + 1,
@@ -106,131 +82,15 @@ func (game *Game) Parse(fileStream io.Reader) error {
 			}
 
 			for _, qXML := range questionXMLs {
-				price := 0
-				if p := qXML.Attr("price"); p != "" {
-					for _, c := range p {
-						if c >= '0' && c <= '9' {
-							price = price*10 + int(c-'0')
-						}
-					}
-				}
-
-				qType := "standard"
-				var customTheme *string
-
-				typeXML := qXML.Find("type")
-				if typeXML != nil {
-					typeName := typeXML.Attr("name")
-					if typeName == "auction" {
-						qType = "auction"
-					} else if typeName == "cat" || typeName == "bagcat" {
-						qType = "bagcat"
-						for _, param := range typeXML.FindAll("param") {
-							if param.Attr("name") == "theme" {
-								customTheme = strPtr(param.Text())
-							}
-						}
-					}
-				}
-				if customTheme == nil || *customTheme == "" {
-					customTheme = &themeName
-				}
-
-				var text string
-				var image, audio, video *string
-
-				markerFlag := false
-				var postText, postImage, postAudio, postVideo *string
-
-				var atoms []*storage.XMLElement
-				scenarioXML := qXML.Find("scenario")
-				if scenarioXML != nil {
-					atoms = scenarioXML.FindAll("atom")
-				} else {
-					paramsXML := qXML.Find("params")
-					if paramsXML != nil {
-						paramXML := paramsXML.Find("param")
-						if paramXML != nil {
-							atoms = paramXML.FindAll("item")
-						}
-					}
-				}
-
-				for _, atom := range atoms {
-					atomType := atom.Attr("type")
-					atomText := atom.Text()
-					switch atomType {
-					case "image":
-						if markerFlag {
-							postImage = &atomText
-						} else {
-							image = &atomText
-						}
-					case "voice", "audio":
-						if markerFlag {
-							postAudio = &atomText
-						} else {
-							audio = &atomText
-						}
-					case "video":
-						if markerFlag {
-							postVideo = &atomText
-						} else {
-							video = &atomText
-						}
-					case "marker":
-						markerFlag = true
-					default:
-						if atomText != "" {
-							if markerFlag {
-								postText = &atomText
-							} else {
-								text = atomText
-							}
-						}
-					}
-				}
-
-				var rightAnswer string
-				rightXML := qXML.Find("right")
-				if rightXML != nil {
-					for _, ansXML := range rightXML.FindAll("answer") {
-						if ansXML.Text() != "" {
-							rightAnswer += ansXML.Text() + "   "
-						}
-					}
-					rightAnswer = strings.TrimSpace(rightAnswer)
-				}
-
-				var comment string
-				infoXML := qXML.Find("info")
-				if infoXML != nil {
-					commentsXML := infoXML.Find("comments")
-					if commentsXML != nil {
-						comment = commentsXML.Text()
-					}
-				}
-
-				q := &Question{
-					CustomTheme: customTheme,
-					Text:        strPtr(text),
-					Image:       formatImageURL(ptrVal(image)),
-					Audio:       formatAudioURL(ptrVal(audio)),
-					Video:       formatVideoURL(ptrVal(video)),
-					AnswerText:  postText,
-					AnswerImage: formatImageURL(ptrVal(postImage)),
-					AnswerAudio: formatAudioURL(ptrVal(postAudio)),
-					AnswerVideo: formatVideoURL(ptrVal(postVideo)),
-					Value:       price,
-					Answer:      rightAnswer,
-					Comment:     comment,
-					Type:        qType,
-				}
-				theme.Questions = append(theme.Questions, q)
+				theme.Questions = append(theme.Questions, parseQuestion(qXML, themeName))
 			}
 			round.Themes = append(round.Themes, theme)
 		}
 		game.Rounds = append(game.Rounds, round)
+	}
+
+	if len(game.Rounds) == 0 {
+		return abstract.InvalidInputs
 	}
 
 	for _, round := range game.Rounds {
@@ -261,6 +121,210 @@ func (game *Game) Parse(fileStream io.Reader) error {
 	game.RoundCount = len(game.Rounds)
 
 	return nil
+}
+
+// questionContent collects the text and media of one side (question or answer) of a question.
+type questionContent struct {
+	text, image, audio, video string
+}
+
+func (c *questionContent) add(atomType string, value string) {
+	switch atomType {
+	case "image":
+		c.image = value
+	case "voice", "audio":
+		c.audio = value
+	case "video":
+		c.video = value
+	default:
+		if value == "" {
+			return
+		}
+		if c.text != "" {
+			c.text += "\n"
+		}
+		c.text += value
+	}
+}
+
+func (c *questionContent) addItems(param *storage.XMLElement) {
+	for _, item := range param.FindAll("item") {
+		c.add(item.Attr("type"), item.Text())
+	}
+}
+
+func mediaURL(folder string, url string) *string {
+	if url == "" {
+		return nil
+	}
+	return strPtr(folder + "/" + strings.TrimPrefix(url, "@"))
+}
+
+func findParam(params *storage.XMLElement, name string) *storage.XMLElement {
+	for _, param := range params.FindAll("param") {
+		if param.Attr("name") == name {
+			return param
+		}
+	}
+	return nil
+}
+
+// paramText returns the plain value of a SIQ param: either its own text or the text of its items.
+func paramText(param *storage.XMLElement) string {
+	if param == nil {
+		return ""
+	}
+	if text := param.Text(); text != "" {
+		return text
+	}
+	var content questionContent
+	content.addItems(param)
+	return content.text
+}
+
+// questionTypeFromAttr maps SIQ v5 question type attribute to a supported game question type.
+func questionTypeFromAttr(siqType string) string {
+	switch siqType {
+	case "secret", "secretPublicPrice":
+		return "bagcat"
+	case "stake":
+		return "auction"
+	default:
+		return "standard"
+	}
+}
+
+func parseQuestion(qXML *storage.XMLElement, themeName string) *Question {
+	price := 0
+	for _, c := range qXML.Attr("price") {
+		if c >= '0' && c <= '9' {
+			price = price*10 + int(c-'0')
+		}
+	}
+
+	qType := questionTypeFromAttr(qXML.Attr("type"))
+	customTheme := ""
+
+	// Legacy (SIQ v4) question type: <type name="auction|cat|bagcat"><param name="theme">...</param></type>
+	if typeXML := qXML.Find("type"); typeXML != nil {
+		typeName := typeXML.Attr("name")
+		if typeName == "auction" {
+			qType = "auction"
+		} else if typeName == "cat" || typeName == "bagcat" {
+			qType = "bagcat"
+			for _, param := range typeXML.FindAll("param") {
+				if param.Attr("name") == "theme" {
+					customTheme = param.Text()
+				}
+			}
+		}
+	}
+
+	var questionSide, answerSide questionContent
+	var answerType, answerDeviation string
+	var optionsXML *storage.XMLElement
+
+	if scenarioXML := qXML.Find("scenario"); scenarioXML != nil {
+		// Legacy (SIQ v4) format: atoms, with answer-side content after a marker atom.
+		side := &questionSide
+		for _, atom := range scenarioXML.FindAll("atom") {
+			if atom.Attr("type") == "marker" {
+				side = &answerSide
+				continue
+			}
+			side.add(atom.Attr("type"), atom.Text())
+		}
+	} else if paramsXML := qXML.Find("params"); paramsXML != nil {
+		// SIQ v5 format: named params; their order is not significant.
+		questionParam := findParam(paramsXML, "question")
+		if questionParam == nil {
+			questionParam = findParam(paramsXML, "")
+		}
+		if questionParam != nil {
+			questionSide.addItems(questionParam)
+		}
+		if answerParam := findParam(paramsXML, "answer"); answerParam != nil {
+			answerSide.addItems(answerParam)
+		}
+		if theme := paramText(findParam(paramsXML, "theme")); theme != "" {
+			customTheme = theme
+		}
+		answerType = paramText(findParam(paramsXML, "answerType"))
+		answerDeviation = paramText(findParam(paramsXML, "answerDeviation"))
+		optionsXML = findParam(paramsXML, "answerOptions")
+	}
+
+	if customTheme == "" {
+		customTheme = themeName
+	}
+
+	var rightAnswers []string
+	if rightXML := qXML.Find("right"); rightXML != nil {
+		for _, ansXML := range rightXML.FindAll("answer") {
+			if ansXML.Text() != "" {
+				rightAnswers = append(rightAnswers, ansXML.Text())
+			}
+		}
+	}
+	rightAnswer := strings.Join(rightAnswers, "   ")
+	if answerType == "point" && answerDeviation != "" {
+		rightAnswer += " (±" + answerDeviation + ")"
+	}
+
+	var answerOptions []*AnswerOption
+	if answerType == "select" && optionsXML != nil {
+		answerOptions = parseAnswerOptions(optionsXML, rightAnswers)
+	}
+
+	var comment string
+	if infoXML := qXML.Find("info"); infoXML != nil {
+		if commentsXML := infoXML.Find("comments"); commentsXML != nil {
+			comment = commentsXML.Text()
+		}
+	}
+
+	return &Question{
+		CustomTheme:   strPtr(customTheme),
+		Text:          strPtr(questionSide.text),
+		Image:         mediaURL("Images", questionSide.image),
+		Audio:         mediaURL("Audio", questionSide.audio),
+		Video:         mediaURL("Video", questionSide.video),
+		AnswerText:    strPtr(answerSide.text),
+		AnswerImage:   mediaURL("Images", answerSide.image),
+		AnswerAudio:   mediaURL("Audio", answerSide.audio),
+		AnswerVideo:   mediaURL("Video", answerSide.video),
+		AnswerOptions: answerOptions,
+		Value:         price,
+		Answer:        rightAnswer,
+		Comment:       comment,
+		Type:          qType,
+	}
+}
+
+func parseAnswerOptions(optionsXML *storage.XMLElement, rightAnswers []string) []*AnswerOption {
+	var options []*AnswerOption
+	for _, optionXML := range optionsXML.FindAll("param") {
+		var content questionContent
+		content.addItems(optionXML)
+		label := optionXML.Attr("name")
+
+		isCorrect := false
+		for _, answer := range rightAnswers {
+			if strings.EqualFold(strings.TrimSpace(answer), label) {
+				isCorrect = true
+			}
+		}
+
+		options = append(options, &AnswerOption{
+			Label:     label,
+			Text:      strPtr(content.text),
+			Image:     mediaURL("Images", content.image),
+			Audio:     mediaURL("Audio", content.audio),
+			Video:     mediaURL("Video", content.video),
+			IsCorrect: isCorrect,
+		})
+	}
+	return options
 }
 
 func (game *Game) RegisterPlayer(name string) error {
@@ -593,8 +657,7 @@ func (game *Game) skipQuestion() error {
 	game.State.QuestionBet = 0
 	game.State.Answerer = nil
 
-	if game.State.Question.AnswerText != nil || game.State.Question.AnswerImage != nil ||
-		game.State.Question.AnswerAudio != nil || game.State.Question.AnswerVideo != nil {
+	if game.State.Question.HasAnswerContent() {
 		game.State.Value = "question_end"
 	} else {
 		game.processQuestionEnd()
@@ -615,6 +678,7 @@ func (game *Game) buttonClick(playerName string) error {
 		return abstract.InvalidInputs
 	}
 	game.State.Answerer = player
+	game.Intercom("click")
 	return nil
 }
 
@@ -625,8 +689,7 @@ func (game *Game) answerQuestion(isRight bool) error {
 
 	questionEnd := func() {
 		game.State.QuestionBet = 0
-		if game.State.Question.AnswerText != nil || game.State.Question.AnswerImage != nil ||
-			game.State.Question.AnswerAudio != nil || game.State.Question.AnswerVideo != nil {
+		if game.State.Question.HasAnswerContent() {
 			game.State.Value = "question_end"
 		} else {
 			game.processQuestionEnd()

@@ -8,6 +8,7 @@ import { AdminAuth } from 'components/Auth';
 import { GameView, ViewContent, ViewExitButton, ViewTextContent, QRCodeContent, generateClientUrl } from 'components/ViewLayout';
 import { ThemesList, ThemesGrid, QuestionsGrid } from './Themes';
 import { getRoundName, EventType } from './Common';
+import { AnswerOptionsGrid, hasAnswerOptions } from './AnswerOptions';
 import { JEOPARDY_API } from './api';
 
 const Music = {
@@ -20,7 +21,10 @@ const Music = {
   game_end: HowlWrapper('/sounds/jeopardy/game_end.mp3'),
 };
 
-const Sounds = { skip: HowlWrapper('/sounds/jeopardy/skip.mp3') };
+const Sounds = {
+  skip: HowlWrapper('/sounds/jeopardy/skip.mp3'),
+  click: HowlWrapper('/sounds/jeopardy/click.mp3'),
+};
 
 const loadSounds = () => {
   Object.values(Music).forEach((m) => m.load());
@@ -47,19 +51,31 @@ const fullImg: React.CSSProperties = {
 
 const QuestionMessage: React.FC<{
   game: any; text?: string; image?: string; audio?: string; video?: string; isContentPlaying?: boolean;
-}> = ({ game, text, image, audio, video, isContentPlaying }) => {
+  compact?: boolean;
+}> = ({ game, text, image, audio, video, isContentPlaying, compact = false }) => {
   if (game.state.value === "final_answer") {
     audio = undefined; video = undefined;
   }
+  // In compact mode (answer options shown below) media must leave room for the options grid.
+  const mediaBox: React.CSSProperties = compact ? { ...fullImg, height: '55vh' } : fullImg;
   return (
       <div style={mediaStyle}>
-        {text && !image && !video && <p style={{ textAlign: 'center', padding: 16 }}>{text}</p>}
-        {image && <div style={fullImg}><ImagePlayer game={game} url={delocalize(image)} style={{ width: '100%', height: '100%' }} /></div>}
+        {text && (compact || (!image && !video)) && <p style={{ textAlign: 'center', padding: 16, margin: 0 }}>{text}</p>}
+        {image && <div style={mediaBox}><ImagePlayer game={game} url={delocalize(image)} style={{ width: '100%', height: '100%' }} /></div>}
         {audio && <AudioPlayer controls playing={isContentPlaying} game={game} url={delocalize(audio)} />}
-        {video && <div style={fullImg}><VideoPlayer controls playing={isContentPlaying} game={game} url={delocalize(video)} style={{ width: '100%', height: '100%' }} /></div>}
+        {video && <div style={mediaBox}><VideoPlayer controls playing={isContentPlaying} game={game} url={delocalize(video)} style={{ width: '100%', height: '100%' }} /></div>}
       </div>
   )
 };
+
+const QuestionWithOptions: React.FC<{ game: any; reveal: boolean; children: React.ReactNode }> = ({
+  game, reveal, children,
+}) => (
+  <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+    <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
+    <AnswerOptionsGrid game={game} options={game.state.question.answerOptions} reveal={reveal} />
+  </div>
+);
 
 const stateContent = (game: any, isContentPlaying: boolean) => {
   switch (game.state.value) {
@@ -70,14 +86,24 @@ const stateContent = (game: any, isContentPlaying: boolean) => {
     case 'round_themes': case 'final_themes': return <ThemesList game={game} />;
     case 'questions': return <QuestionsGrid game={game} />;
     case 'question_event': return <ViewTextContent><EventType type={game.state.question.type} /></ViewTextContent>;
-    case 'question': case 'answer': case 'final_question': case 'final_answer':
-      return <QuestionMessage game={game} text={game.state.question.text} image={game.state.question.image}
-        audio={game.state.question.audio} video={game.state.question.video} isContentPlaying={isContentPlaying} />;
+    case 'question': case 'answer': case 'final_question': case 'final_answer': {
+      const q = game.state.question;
+      const withOptions = hasAnswerOptions(q);
+      const message = <QuestionMessage game={game} text={q.text} image={q.image}
+        audio={q.audio} video={q.video} isContentPlaying={isContentPlaying} compact={withOptions} />;
+      return withOptions ? <QuestionWithOptions game={game} reveal={false}>{message}</QuestionWithOptions> : message;
+    }
     case 'question_end': {
-      let ansImg = game.state.question.answerImage;
-      if (!ansImg && !game.state.question.answerText && !game.state.question.answerVideo) ansImg = game.state.question.image;
-      return <QuestionMessage game={game} text={game.state.question.answerText} image={ansImg}
-        audio={game.state.question.answerAudio} video={game.state.question.answerVideo} isContentPlaying={isContentPlaying} />;
+      const q = game.state.question;
+      const withOptions = hasAnswerOptions(q);
+      const noAnswerContent = !q.answerImage && !q.answerText && !q.answerVideo;
+      let ansImg = q.answerImage;
+      if (noAnswerContent) ansImg = q.image;
+      // With options and nothing else to reveal, keep the question text visible next to the highlighted option.
+      const ansText = withOptions && noAnswerContent && !q.answerAudio ? q.text : q.answerText;
+      const message = <QuestionMessage game={game} text={ansText} image={ansImg}
+        audio={q.answerAudio} video={q.answerVideo} isContentPlaying={isContentPlaying} compact={withOptions} />;
+      return withOptions ? <QuestionWithOptions game={game} reveal>{message}</QuestionWithOptions> : message;
     }
     case 'final_player_answer': return <ViewTextContent>{game.state.answerer?.finalAnswer || '\u2E3B'}</ViewTextContent>;
     case 'final_player_bet': return <ViewTextContent>{game.state.answerer?.finalBet}</ViewTextContent>;
@@ -110,6 +136,7 @@ const JeopardyView: React.FC = () => {
   const onIntercom = useCallback((message: string) => {
     switch (message) {
       case 'skip': Sounds.skip.play(); break;
+      case 'click': Sounds.click.play(); break;
       case 'sound_stop': resetSounds(); setContentPlaying(false); break;
       case 'replay': setContentPlaying(true); break;
       default: break;

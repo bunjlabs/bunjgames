@@ -10,6 +10,9 @@ export interface GameState {
   [key: string]: any;
 }
 
+// Tokens and player names are case-insensitive; the server stores them uppercase.
+export const normalizeInput = (value: string): string => value.trim().toUpperCase();
+
 export default class GameApi {
   protected axios: AxiosInstance;
   protected wsEndpoint: string;
@@ -51,6 +54,7 @@ export default class GameApi {
         5000,
       );
       let reconnectCount = 5;
+      if (token) token = normalizeInput(token);
 
       const doConnect = () => {
         this.socket = new WebSocket(this.wsEndpoint + token);
