@@ -13,18 +13,19 @@ import {
 } from 'components/AdminLayout';
 import { ThemesList, ThemesGrid, QuestionsGrid } from './Themes';
 import { getStatusName, EventType, getRoundName } from './Common';
+import { AnswerOptionsGrid, hasAnswerOptions } from './AnswerOptions';
 import { JEOPARDY_API } from './api';
 
 const mediaStyle: React.CSSProperties = { whiteSpace: 'pre-wrap' };
 const imgStyle: React.CSSProperties = { maxHeight: 300, objectFit: 'contain', width: '100%' };
 
 const QuestionEvent: React.FC<{ question: any }> = ({ question }) => {
-  const { type, theme, customTheme, value } = question;
+  const { type, customTheme, value } = question;
   return (
     <BlockContent>
       <div>
         <div style={{ fontSize: 40 }}><EventType type={type} /></div>
-        <div>{customTheme ? `Custom theme: ${customTheme}` : `Theme: ${theme}`}</div>
+        {customTheme && <div style={{ fontSize: 32 }}>Theme: {customTheme}</div>}
         <div>Value: {value}</div>
       </div>
     </BlockContent>
@@ -38,13 +39,16 @@ const QuestionContent: React.FC<{ game: any }> = ({ game }) => {
     <BlockContent>
       <div>
         <div>Value: {value}</div>
-        {customTheme && <div>Custom theme: {customTheme}</div>}
+        {customTheme && <div>Theme: {customTheme}</div>}
       </div>
       <div style={mediaStyle}>
         {text && <p>{text}</p>}
         {image && <img style={imgStyle} src={`/media/${game.token}/${image}`} alt="" />}
         {audio && <AudioPlayer controls game={game} url={audio} />}
         {video && <VideoPlayer controls game={game} url={video} />}
+        {hasAnswerOptions(question) && (
+          <AnswerOptionsGrid game={game} options={question.answerOptions} reveal fontSize={20} mediaHeight={100} />
+        )}
       </div>
       <div style={mediaStyle}>
         <div>{answer}</div>

@@ -1,4 +1,4 @@
-import GameApi from './GameApi';
+import GameApi, { normalizeInput } from './GameApi';
 
 const FEUD_TOKEN = 'FEUD_TOKEN';
 const FEUD_PLAYER_NAME = 'FEUD_PLAYER_NAME';
@@ -28,7 +28,7 @@ export default class FeudApi extends GameApi {
 
   registerPlayer(token: string, name: string) {
     return this.axios
-      .post('register', { token, name })
+      .post('register', { token: normalizeInput(token), name: normalizeInput(name) })
       .then((result) => {
         this.saveToken(result.data.game.token);
         this.savePlayerName(result.data.player);

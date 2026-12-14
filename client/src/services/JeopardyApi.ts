@@ -1,4 +1,4 @@
-import GameApi from './GameApi';
+import GameApi, { normalizeInput } from './GameApi';
 
 const JEOPARDY_TOKEN = 'JEOPARDY_TOKEN';
 const JEOPARDY_PLAYER_NAME = 'JEOPARDY_PLAYER_NAME';
@@ -28,7 +28,7 @@ export default class JeopardyApi extends GameApi {
 
   registerPlayer(token: string, name: string) {
     return this.axios
-      .post('register', { token, name })
+      .post('register', { token: normalizeInput(token), name: normalizeInput(name) })
       .then((result) => {
         this.saveToken(result.data.game.token);
         this.savePlayerName(result.data.player);

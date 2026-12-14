@@ -4,21 +4,38 @@ import (
 	"bunjgames/game/abstract"
 )
 
+type AnswerOption struct {
+	Label     string  `json:"label"`
+	Text      *string `json:"text"`
+	Image     *string `json:"image"`
+	Audio     *string `json:"audio"`
+	Video     *string `json:"video"`
+	IsCorrect bool    `json:"isCorrect"`
+}
+
 type Question struct {
-	CustomTheme *string `json:"customTheme"`
-	Text        *string `json:"text"`
-	Image       *string `json:"image"`
-	Audio       *string `json:"audio"`
-	Video       *string `json:"video"`
-	Answer      string  `json:"answer"`
-	AnswerText  *string `json:"answerText"`
-	AnswerImage *string `json:"answerImage"`
-	AnswerAudio *string `json:"answerAudio"`
-	AnswerVideo *string `json:"answerVideo"`
-	Value       int     `json:"value"`
-	Comment     string  `json:"comment"`
-	Type        string  `json:"type"`
-	IsProcessed bool    `json:"isProcessed"`
+	CustomTheme   *string         `json:"customTheme"`
+	Text          *string         `json:"text"`
+	Image         *string         `json:"image"`
+	Audio         *string         `json:"audio"`
+	Video         *string         `json:"video"`
+	Answer        string          `json:"answer"`
+	AnswerText    *string         `json:"answerText"`
+	AnswerImage   *string         `json:"answerImage"`
+	AnswerAudio   *string         `json:"answerAudio"`
+	AnswerVideo   *string         `json:"answerVideo"`
+	AnswerOptions []*AnswerOption `json:"answerOptions"`
+	Value         int             `json:"value"`
+	Comment       string          `json:"comment"`
+	Type          string          `json:"type"`
+	IsProcessed   bool            `json:"isProcessed"`
+}
+
+// HasAnswerContent reports whether the question has something to reveal after it is answered,
+// in which case the game goes through the question_end state.
+func (q *Question) HasAnswerContent() bool {
+	return q.AnswerText != nil || q.AnswerImage != nil || q.AnswerAudio != nil ||
+		q.AnswerVideo != nil || len(q.AnswerOptions) > 0
 }
 
 type Theme struct {
